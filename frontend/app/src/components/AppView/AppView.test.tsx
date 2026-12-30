@@ -50,6 +50,7 @@ import {
 } from "@streamlit/protobuf"
 
 import AppView, { type AppViewProps } from "./AppView"
+import { BOTTOM_CONTAINER_HEIGHT_VAR } from "./styled-components"
 
 const FAKE_SCRIPT_HASH = "fake_script_hash"
 
@@ -983,6 +984,156 @@ describe("AppView element", () => {
       )
       const style = getMainBlockContainerStyle()
       expect(style.paddingTop).toEqual("calc(3.75rem + 2rem)")
+    })
+  })
+
+  describe("scroll margin for the bottom container", () => {
+    /** ResizeObservers created during the test, with the elements they observe. */
+    let observers: {
+      callback: ResizeObserverCallback
+      targets: unknown[]
+    }[]
+
+    beforeEach(() => {
+      observers = []
+      const BaseResizeObserver = globalThis.ResizeObserver
+      class RecordingResizeObserver extends BaseResizeObserver {
+        constructor(callback: ResizeObserverCallback) {
+          super(callback)
+          const record = { callback, targets: [] as unknown[] }
+          observers.push(record)
+          this.observe = target => {
+            record.targets.push(target)
+          }
+        }
+      }
+      vi.stubGlobal("ResizeObserver", RecordingResizeObserver)
+    })
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    /** Reports a new height for the sticky bottom container. */
+    const resizeBottomContainer = (blockSize: number): void => {
+      const bottom = screen.getByTestId("stBottom")
+      const record = observers.find(o => o.targets.includes(bottom))
+      expect(record).toBeDefined()
+      act(() => {
+        record?.callback(
+          [
+            {
+              target: bottom,
+              contentRect: { height: blockSize },
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver
+        )
+      })
+    }
+
+    /** Appends two focusable widgets to the main block container. */
+    const addMainWidgets = (): HTMLButtonElement[] => {
+      // Nested like a real widget, so a direct-child-only selector would miss it.
+      const widgets = [
+        document.createElement("button"),
+        document.createElement("button"),
+      ]
+      const wrapper = document.createElement("div")
+      wrapper.append(...widgets)
+      screen.getByTestId("stMainBlockContainer").append(wrapper)
+      return widgets
+    }
+
+    const FOCUS_MARGIN = `var(${BOTTOM_CONTAINER_HEIGHT_VAR}, 0px)`
+
+    it.each([
+      { name: "an automatically positioned chat input", autoPositioned: true },
+      { name: "a chat input placed in st.bottom", autoPositioned: false },
+    ])(
+      "keeps a focused widget above the bottom container for $name",
+      ({ autoPositioned }) => {
+        render(
+          <AppView
+            {...getProps({
+              elements: appRootWithBottom([
+                createChatInputNode("123", autoPositioned),
+              ]),
+            })}
+          />
+        )
+        const blockContainer = screen.getByTestId("stMainBlockContainer")
+        const [widget, otherWidget] = addMainWidgets()
+        expect(
+          blockContainer.style.getPropertyValue(BOTTOM_CONTAINER_HEIGHT_VAR)
+        ).toBe("")
+
+        resizeBottomContainer(96.4)
+        expect(
+          blockContainer.style.getPropertyValue(BOTTOM_CONTAINER_HEIGHT_VAR)
+        ).toBe("97px")
+
+        // The chat input grows as the user types a multi-line message.
+        resizeBottomContainer(140)
+        expect(
+          blockContainer.style.getPropertyValue(BOTTOM_CONTAINER_HEIGHT_VAR)
+        ).toBe("140px")
+
+        act(() => widget.focus())
+        expect(widget).toHaveStyle({ scrollMarginBottom: FOCUS_MARGIN })
+        // Only the focused widget gets the margin.
+        expect(otherWidget).not.toHaveStyle({
+          scrollMarginBottom: FOCUS_MARGIN,
+        })
+        // The scroll container itself gets no scroll padding, which would
+        // shift every scrollIntoView in the main area.
+        expect(
+          screen.getByTestId(
+            autoPositioned ? "stAppScrollToBottomContainer" : "stMain"
+          ).style.scrollPaddingBottom
+        ).toBe("")
+      }
+    )
+
+    it("gives no margin to a focused widget inside the bottom container", () => {
+      render(
+        <AppView
+          {...getProps({
+            elements: appRootWithBottom([createChatInputNode("123", false)]),
+          })}
+        />
+      )
+      resizeBottomContainer(140)
+      const bottomWidget = document.createElement("button")
+      screen.getByTestId("stBottomBlockContainer").append(bottomWidget)
+
+      act(() => bottomWidget.focus())
+
+      // Focusing the chat input must not scroll the page.
+      expect(bottomWidget).toHaveFocus()
+      expect(bottomWidget).not.toHaveStyle({
+        scrollMarginBottom: FOCUS_MARGIN,
+      })
+      expect(
+        screen
+          .getByTestId("stBottom")
+          .style.getPropertyValue(BOTTOM_CONTAINER_HEIGHT_VAR)
+      ).toBe("")
+    })
+
+    it("does not reserve space when there is no bottom container", () => {
+      render(<AppView {...getProps()} />)
+      const [widget] = addMainWidgets()
+
+      act(() => widget.focus())
+
+      expect(screen.queryByTestId("stBottom")).not.toBeInTheDocument()
+      expect(widget).not.toHaveStyle({ scrollMarginBottom: FOCUS_MARGIN })
+      expect(
+        screen
+          .getByTestId("stMainBlockContainer")
+          .style.getPropertyValue(BOTTOM_CONTAINER_HEIGHT_VAR)
+      ).toBe("")
     })
   })
 

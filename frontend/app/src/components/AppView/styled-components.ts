@@ -201,6 +201,12 @@ const applyWideModePadding = (theme: EmotionTheme): CSSObject => {
   }
 }
 
+/**
+ * CSS custom property with the measured height of the sticky bottom container
+ * (e.g. the chat input). AppView sets it on the main block container.
+ */
+export const BOTTOM_CONTAINER_HEIGHT_VAR = "--st-bottom-container-height"
+
 interface StyledAppViewBlockContainerProps {
   isWideMode: boolean
   hasBottom: boolean
@@ -276,6 +282,17 @@ export const StyledAppViewBlockContainer =
         paddingBottom: bottomPadding,
         maxWidth: theme.sizes.contentMaxWidth,
         ...(isWideMode && applyWideModePadding(theme)),
+        // Keep keyboard-focused widgets above the sticky bottom container
+        // (WCAG 2.4.11). It overlays the main scrollport, so the browser treats
+        // a widget behind it as visible and skips scrolling. A margin on the
+        // focused widget only changes scrolls to that widget, unlike scroll
+        // padding on the scroll container. Widgets inside the bottom container
+        // are outside this block, so focusing the chat input doesn't scroll.
+        ...(hasBottom && {
+          "& :focus-visible": {
+            scrollMarginBottom: `var(${BOTTOM_CONTAINER_HEIGHT_VAR}, 0px)`,
+          },
+        }),
         [`@media print`]: {
           paddingTop: printPaddingTop,
         },

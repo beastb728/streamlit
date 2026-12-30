@@ -15,6 +15,7 @@
  */
 
 import {
+  type CSSProperties,
   type ReactElement,
   useCallback,
   useContext,
@@ -63,6 +64,7 @@ import { Navigation } from "@streamlit/protobuf"
 import ScrollToBottomContainer from "./ScrollToBottomContainer"
 import SkipToContentLink, { MAIN_ELEMENT_ID } from "./SkipToContentLink"
 import {
+  BOTTOM_CONTAINER_HEIGHT_VAR,
   StyledAppViewBlockContainer,
   StyledAppViewBlockSpacer,
   StyledAppViewContainer,
@@ -233,6 +235,30 @@ function AppView(props: AppViewProps): ReactElement {
   const hasSidebarElements = !elements.sidebar.isEmpty
   const hasEventElements = !elements.event.isEmpty
   const hasBottomElements = !elements.bottom.isEmpty
+
+  // The sticky bottom container (e.g. the chat input) overlays the bottom of
+  // the main scrollport, and its height changes with its content. The main
+  // block container gives focused widgets a matching scroll margin, so the
+  // browser scrolls a newly focused widget out from under it (WCAG 2.4.11).
+  // Zero when there is no bottom container.
+  const bottomContainerRef = useRef<HTMLDivElement>(null)
+  const [bottomContainerHeight, setBottomContainerHeight] = useState(0)
+
+  useEffect(() => {
+    const el = bottomContainerRef.current
+    if (!el) {
+      setBottomContainerHeight(0)
+      return undefined
+    }
+    const observer = new ResizeObserver(([entry]) => {
+      // The container has no padding or border, so its content box is its
+      // full height. Round up so a fractional height never leaves a sliver
+      // of a focused widget hidden, and to skip subpixel updates.
+      setBottomContainerHeight(Math.ceil(entry.contentRect.height))
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [hasBottomElements])
 
   const [showSidebarOverride, setShowSidebarOverride] = useState(false)
 
@@ -467,6 +493,15 @@ function AppView(props: AppViewProps): ReactElement {
               showToolbar={showToolbar}
               hasTopNav={shouldShowTopNav}
               embedded={embedded}
+              // A CSS variable set inline because the height is a runtime
+              // ResizeObserver measurement, not a theme value.
+              style={
+                bottomContainerHeight > 0
+                  ? ({
+                      [BOTTOM_CONTAINER_HEIGHT_VAR]: `${bottomContainerHeight}px`,
+                    } as CSSProperties)
+                  : undefined
+              }
             >
               {renderBlock(elements.main)}
             </StyledAppViewBlockContainer>
@@ -490,6 +525,7 @@ function AppView(props: AppViewProps): ReactElement {
            cover something if you scroll to the end.*/}
               <StyledAppViewBlockSpacer />
               <StyledStickyBottomContainer
+                ref={bottomContainerRef}
                 className="stBottom"
                 data-testid="stBottom"
               >
